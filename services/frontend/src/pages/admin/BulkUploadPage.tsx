@@ -20,6 +20,7 @@ import {
 
 import { Button } from '../../components/ui/Button';
 import { Callout } from '../../components/ui/Callout';
+import { Select } from '../../components/ui/Select';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import {
   Dialog,
@@ -32,6 +33,7 @@ import { useProject } from '../../contexts/ProjectContext';
 import { useToast } from '../../components/ui/Toaster';
 import { apiErrorMessage } from '../../api/client';
 import { sitesApi } from '../../api/sites';
+import { camerasApi } from '../../api/cameras';
 import { SiteField } from '../../components/sites/SiteField';
 import { ClockOffsetDialog } from '../../components/ClockOffsetDialog';
 import { UploadsTable } from '../../components/bulk-upload/UploadsTable';
@@ -336,9 +338,13 @@ function manifestsLookCompatible(job: BulkUploadJob, entries: ScanEntry[]): bool
 
 interface UploadContext {
   // Exactly one of device_id (Mode A, profile-matched camera) or site_id
-  // (Mode B, manual site + synthetic camera).
+  // (Mode B, manual site). camera_id is Mode B only: a camera of the project
+  // to attach the batch to instead of the synthetic site camera; camera_name
+  // is its label.
   device_id?: string;
   site_id?: number;
+  camera_id?: number;
+  camera_name?: string;
   folder_name: string;
   manifest: BulkUploadManifest;
   // Paths of the files the server found already in the project. The
@@ -492,6 +498,8 @@ const BulkUploadModal: React.FC<{
                   folderName: ctx.folder_name,
                   deviceId: ctx.device_id,
                   siteId: ctx.site_id,
+                  cameraId: ctx.camera_id,
+                  cameraName: ctx.camera_name,
                   manifest: ctx.manifest,
                   excludedPaths: ctx.excluded_paths,
                   timeOffsetSeconds: ctx.time_offset_seconds,
@@ -836,6 +844,9 @@ const ReviewStep: React.FC<{
 }> = ({ projectId, folderName, entries: rawEntries, files, initialSiteId, onBack, onCancel, onConfirm }) => {
   const toast = useToast();
   const [siteId, setSiteId] = useState<string>(initialSiteId === null ? '' : String(initialSiteId));
+  // Mode B only: a camera of the project picked by hand. Empty = the site's
+  // bulk camera.
+  const [cameraId, setCameraId] = useState<string>('');
   const [timeOffset, setTimeOffset] = useState(0);
   const [showClockOffset, setShowClockOffset] = useState(false);
 
@@ -914,14 +925,30 @@ const ReviewStep: React.FC<{
     throwOnError: false, // shows its own error, and the work so far stays
   });
 
+  const { data: cameras } = useQuery({
+    queryKey: ['cameras', projectId],
+    queryFn: () => camerasApi.getAll(projectId),
+  });
+  const activeCameras = useMemo(
+    () => (cameras ?? []).filter((c) => c.status !== 'retired'),
+    [cameras],
+  );
+  // Photos whose EXIF names no camera: the only case where one is picked.
+  const noCameraInExif = profile?.mode === 'manual' && !profile.multiple_cameras;
+  const pickedCamera = noCameraInExif
+    ? activeCameras.find((c) => String(c.id) === cameraId)
+    : undefined;
+
   // Which files are already in the project, decided by the server. Runs for
-  // a registered camera (profile mode) or, once a site is picked, for that
-  // site's bulk camera (manual mode). A camera that does not exist yet has
-  // no images, so there is nothing to ask.
+  // a registered camera (profile mode) or, once a site is picked, for the
+  // camera picked by hand or else that site's bulk camera (manual mode). A
+  // camera that does not exist yet has no images, so there is nothing to ask.
   const duplicateTarget: DuplicateTarget | null =
     profile?.mode === 'profile'
       ? (profile.camera_registered && profile.camera_id ? { camera_id: profile.camera_id } : null)
-      : (siteId ? { site_id: Number(siteId) } : null);
+      : pickedCamera
+        ? { camera_id: pickedCamera.id }
+        : (siteId ? { site_id: Number(siteId) } : null);
   const {
     data: skipPaths,
     isError: duplicatesFailed,
@@ -1008,6 +1035,7 @@ const ReviewStep: React.FC<{
     }
     onConfirm({
       site_id: Number(siteId),
+      ...(pickedCamera && { camera_id: pickedCamera.id, camera_name: pickedCamera.name }),
       folder_name: folderName,
       manifest,
       excluded_paths: excludedPaths,
@@ -1115,6 +1143,29 @@ const ReviewStep: React.FC<{
           onChange={(id) => setSiteId(id === null ? '' : String(id))}
           caption="The place they were taken. All photos in one upload must be from a single site and a single camera."
         />
+      )}
+
+      {noCameraInExif && !profileLoading && !profileFailed && (
+        <div className="space-y-2">
+          <label className="block text-sm font-medium" htmlFor="bulk-camera-field">
+            Camera (optional)
+          </label>
+          <Select
+            id="bulk-camera-field"
+            value={pickedCamera ? cameraId : ''}
+            onChange={(e) => setCameraId(e.target.value)}
+          >
+            <option value="">A camera for the site, made for bulk uploads</option>
+            {activeCameras.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            The photos do not say which camera took them. Pick it to attach them to it.
+          </p>
+        </div>
       )}
 
       {duplicatesFailed && (

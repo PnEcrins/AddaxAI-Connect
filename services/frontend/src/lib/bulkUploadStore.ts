@@ -63,9 +63,13 @@ interface BeginNewArgs extends Callbacks {
   projectId: number;
   folderName: string;
   // Exactly one of deviceId (Mode A, profile-matched camera) or siteId
-  // (Mode B, manual site + synthetic camera).
+  // (Mode B, manual site). cameraId is Mode B only: a camera of the project
+  // to attach the batch to instead of the synthetic site camera; cameraName
+  // is its label.
   deviceId?: string;
   siteId?: number;
+  cameraId?: number;
+  cameraName?: string;
   manifest: BulkUploadManifest;
   // Paths of files already in the project, left out of the upload.
   excludedPaths: string[];
@@ -181,7 +185,7 @@ export function queuedSummary(item: Queued) {
   return {
     projectId: args.projectId,
     folder: args.folderName,
-    camera: args.deviceId ?? null,
+    camera: args.cameraName ?? args.deviceId ?? null,
     photos: planUpload(args.entries, args.excludedPaths).length,
   };
 }
@@ -218,6 +222,7 @@ async function runNewUpload(args: BeginNewArgs): Promise<string | null> {
       folder_name: args.folderName,
       device_id: args.deviceId,
       site_id: args.siteId,
+      camera_id: args.cameraId,
       total_files: toSend.length,
       total_bytes: totalBytes,
       manifest: args.manifest,

@@ -3,16 +3,25 @@ name: selfhost images
 # Builds the images docker-compose.selfhost.yml runs and pushes them to
 # ghcr.io/<owner>/<repo>-<service> (e.g. ghcr.io/pnecrins/addaxai-connect-api),
 # the same set as scripts/build-selfhost-images.sh.
-# On a merge to ecrins-integration: tags latest and the commit sha (to pin
-# or roll back a deploy). On a pull request to it: tag pr-<number>, to try
-# the branch on a server before merging. A PR from a fork gets a read-only
-# token, so its images are built (the build is checked) but not pushed.
+# On a merge to ecrins-integration: tags latest, ecrins-integration and the
+# commit sha (to pin or roll back a deploy). On a pull request to it: tag
+# pr-<number>, to try the branch on a server before merging. A PR from a fork
+# gets a read-only token, so its images are built (the build is checked) but
+# not pushed.
+# Run by hand with `ref` set (e.g. main) to build another branch, tag or
+# commit without adding this file to it: tags the ref name (/ becomes -) and
+# the commit sha, never latest.
 on:
   push:
     branches: [ecrins-integration]
   pull_request:
     branches: [ecrins-integration]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build (empty = the branch this runs from)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -34,6 +43,19 @@ jobs:
           - { service: frontend, context: services/frontend, dockerfile: services/frontend/Dockerfile }
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      # The commit actually built, and the name to tag it with: with a `ref`
+      # input, github.sha and github.ref_name are those of the branch the
+      # workflow runs from, not of what was checked out.
+      - id: src
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          name="${INPUT_REF:-$GITHUB_REF_NAME}"
+          echo "name=${name//\//-}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -51,9 +73,12 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}-${{ matrix.service }}
           tags: |
-            type=raw,value=latest,enable=${{ github.event_name != 'pull_request' }}
-            type=sha,format=long,prefix=,enable=${{ github.event_name != 'pull_request' }}
+            type=raw,value=latest,enable=${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/ecrins-integration' && !inputs.ref }}
+            type=raw,value=${{ steps.src.outputs.name }},enable=${{ github.event_name != 'pull_request' }}
+            type=raw,value=${{ steps.src.outputs.sha }},enable=${{ github.event_name != 'pull_request' }}
             type=ref,event=pr
+          labels: |
+            org.opencontainers.image.revision=${{ steps.src.outputs.sha }}
 
       - uses: docker/build-push-action@v7
         with:

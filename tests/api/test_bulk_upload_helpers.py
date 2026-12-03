@@ -297,6 +297,7 @@ class _CreateReq(BaseModel):
     folder_name: str = Field(min_length=1, max_length=255)
     device_id: Optional[str] = Field(default=None, max_length=50)
     site_id: Optional[int] = None
+    camera_id: Optional[int] = None
     total_files: int = Field(ge=1)
     total_bytes: int = Field(ge=0)
 
@@ -306,11 +307,13 @@ class _CreateReq(BaseModel):
             raise ValueError(
                 "Provide exactly one of device_id (profile mode) or site_id (manual mode)"
             )
+        if self.camera_id is not None and not self.site_id:
+            raise ValueError("camera_id only applies to manual mode (site_id)")
         return self
 
 
 class TestCreateRequestTargetValidation:
-    """Exactly one of device_id / site_id must be set on a create request."""
+    """Exactly one of device_id / site_id; a picked camera_id only with site_id."""
 
     def _make(self, **kwargs):
         base = {"folder_name": "trip", "total_files": 1, "total_bytes": 1}
@@ -323,9 +326,22 @@ class TestCreateRequestTargetValidation:
     def test_site_id_only_ok(self):
         assert self._make(site_id=7).site_id == 7
 
+    def test_site_and_camera_ok(self):
+        # A picked camera in manual mode: replaces the synthetic site camera.
+        req = self._make(site_id=7, camera_id=3)
+        assert (req.site_id, req.camera_id) == (7, 3)
+
+    def test_camera_without_site_rejected(self):
+        with pytest.raises(ValidationError):
+            self._make(camera_id=3)
+
     def test_both_rejected(self):
         with pytest.raises(ValidationError):
             self._make(device_id="WF1", site_id=7)
+
+    def test_device_and_camera_rejected(self):
+        with pytest.raises(ValidationError):
+            self._make(device_id="WF1", camera_id=3)
 
     def test_neither_rejected(self):
         with pytest.raises(ValidationError):
